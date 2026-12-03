@@ -121,6 +121,65 @@ CREATE TABLE IF NOT EXISTS audit_trail (
     actor TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+
+-- f15 · 冷链快照表：把回写对准的证号键（cert_no + 钉住的 release_cert 主键 +
+-- 证面指纹）在落印前封进本表，回写只跟随被点中的那一挂，杜绝证号外键串用。
+CREATE TABLE IF NOT EXISTS cs_f15_cold_snapshot (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    box_code TEXT NOT NULL,
+    survey_id INTEGER,
+    survey_no TEXT,
+    cert_no TEXT NOT NULL,
+    cert_row_id INTEGER,
+    cert_fingerprint TEXT,
+    seat TEXT,
+    actor TEXT NOT NULL,
+    request_id TEXT,
+    outcome TEXT NOT NULL DEFAULT 'sealed',
+    reject_reason TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+-- f15 · 中转旁路账册（回写册双轨）：formal 轨记被点中证的印戳/拦废，
+-- shadow 轨把「串废影子」（同箱其余证）另册登记，外写同事务双写两轨。
+CREATE TABLE IF NOT EXISTS cs_f15_writeback_ledger (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    track TEXT NOT NULL,
+    op TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    snapshot_id INTEGER,
+    box_code TEXT NOT NULL,
+    cert_no TEXT NOT NULL,
+    cert_row_id INTEGER,
+    fingerprint TEXT,
+    reason TEXT,
+    actor TEXT NOT NULL,
+    seat TEXT,
+    request_id TEXT,
+    created_at TEXT NOT NULL
+);
+
+-- f15 · 旁路指纹集：回写册页改读指纹集联到的活证条（当前 status 权威对账）。
+CREATE TABLE IF NOT EXISTS cs_f15_fingerprint_set (
+    fingerprint TEXT PRIMARY KEY,
+    box_code TEXT NOT NULL,
+    cert_no TEXT NOT NULL,
+    cert_row_id INTEGER NOT NULL,
+    cert_status TEXT NOT NULL,
+    hit_count INTEGER NOT NULL DEFAULT 1,
+    first_seen_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_f15_snapshot_box_cert
+    ON cs_f15_cold_snapshot(box_code, cert_no);
+CREATE INDEX IF NOT EXISTS idx_f15_snapshot_request
+    ON cs_f15_cold_snapshot(request_id);
+CREATE INDEX IF NOT EXISTS idx_f15_ledger_box_track
+    ON cs_f15_writeback_ledger(box_code, track);
+CREATE INDEX IF NOT EXISTS idx_f15_ledger_fp
+    ON cs_f15_writeback_ledger(fingerprint);
 """
 
 BUSINESS_TABLES = (
@@ -143,14 +202,28 @@ def ensure_db() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(DB_PATH) as conn:
         conn.executescript(SCHEMA_SQL)
+        _migrate_columns(conn)
         conn.commit()
+
+
+def _migrate_columns(conn: sqlite3.Connection) -> None:
+    """旧库增量列迁移：f15 回写拒因写在贯验详情。"""
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(handoff_survey)").fetchall()}
+    for col, ddl in (
+        ("writeback_cert_no", "TEXT"),
+        ("writeback_at", "TEXT"),
+        ("writeback_reject_reason", "TEXT"),
+    ):
+        if col not in cols:
+            conn.execute(f"ALTER TABLE handoff_survey ADD COLUMN {col} {ddl}")
 
 
 @contextmanager
 def connect() -> Iterator[sqlite3.Connection]:
     ensure_db()
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=15)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=8000")
     try:
         yield conn
     finally:
@@ -204,10 +277,27 @@ def fetch_by_box(table: str, box_code: str, limit: int = 20) -> list[dict[str, A
     return [dict(r) for r in rows]
 
 
+# 页面 slug → 业务表名：旧版页面/测试按八页 slug 读 health.counts，
+# 表名键与 slug 键同时保留，互不影响。
+HEALTH_SLUG_ALIASES: dict[str, str] = {
+    "lanes": "lane_zone",
+    "intake": "intake_lot",
+    "loggers": "logger_bind",
+    "excursions": "excursion",
+    "holds": "hold_box",
+    "releases": "release_cert",
+    "seals": "route_seal",
+    "surveys": "handoff_survey",
+}
+
+
 def health_snapshot() -> dict[str, Any]:
+    counts = {t: count_table(t) for t in BUSINESS_TABLES}
+    for slug, table in HEALTH_SLUG_ALIASES.items():
+        counts[slug] = counts[table]
     return {
         "db_path": str(DB_PATH),
-        "counts": {t: count_table(t) for t in BUSINESS_TABLES},
+        "counts": counts,
         "audit": count_table("audit_trail"),
         "generated_at": now_iso(),
     }

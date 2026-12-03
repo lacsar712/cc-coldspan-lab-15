@@ -22,6 +22,15 @@
       <div id="data-table" class="table-host"></div>
     </section>
     <section class="panel">
+      <div class="panel-head">
+        <h2>有效正式证 · 回写活证读口</h2>
+        <button type="button" id="btn-active-formal">刷新活证</button>
+      </div>
+      <div id="active-formal-table" class="table-host"></div>
+      <pre id="active-formal-note" class="summary-box"></pre>
+      <p class="chain-note">有效性只跟随证面状态「正式」；作废证不再显示为有效，证面只跟随被点中的那一挂。</p>
+    </section>
+    <section class="panel">
       <h2>业务写入</h2>
       <form id="action-form" class="action-form" data-write-only>
         <label>放行证号<input name="cert_no" type="text" required /></label>

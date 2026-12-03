@@ -115,6 +115,57 @@ async def api_linkage_evaluate(request: Request, data: dict[str, Any]) -> dict[s
     }
 
 
+# ---------------------------------------------------------------------------
+# f15 · 贯验通过后证号回写：快照封键 / 拦废拒因 / 双轨账册 / 影子对账。
+# 同步 def 处理器：Litestar 放线程池执行，两席并发请求可真正并行进入证号锁。
+# ---------------------------------------------------------------------------
+def _f15_writeback(request: Request, data: dict[str, Any]) -> dict[str, Any]:
+    u = _require_write(request)
+    try:
+        return survey_svc.writeback_cert(
+            box_code=str(data.get("box_code") or "").strip(),
+            cert_no=str(data.get("cert_no") or "").strip(),
+            actor=str(u.get("username") or "回写席"),
+            seat=str(data.get("seat") or u.get("label") or "回写席"),
+            request_id=str(data["request_id"]) if data.get("request_id") else None,
+            mode=str(data.get("mode") or "guard"),
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@post("/api/f15/writeback")
+def api_f15_writeback(request: Request, data: dict[str, Any]) -> dict[str, Any]:
+    return _f15_writeback(request, data)
+
+
+@post("/api/surveys/writeback")
+def api_surveys_writeback(request: Request, data: dict[str, Any]) -> dict[str, Any]:
+    """回写席读口别名（survey_svc 回写写口）。"""
+    return _f15_writeback(request, data)
+
+
+@get("/api/f15/ledger")
+async def api_f15_ledger(request: Request, box_code: str | None = None) -> dict[str, Any]:
+    _user(request)
+    return survey_svc.writeback_ledger_view(box_code)
+
+
+@get("/api/f15/reconcile")
+async def api_f15_reconcile(request: Request, box_code: str | None = None) -> dict[str, Any]:
+    _user(request)
+    return survey_svc.reconcile_shadow(box_code)
+
+
+@get("/api/releases/active-formal")
+async def api_release_active_formal(
+    request: Request, box_code: str | None = None
+) -> dict[str, Any]:
+    """放行页有效正式证读口：只认 status='正式' 的活证（废证不显示为有效）。"""
+    _user(request)
+    return {"box_code": box_code, "items": release_svc.list_active_formal(box_code)}
+
+
 def _bind_crud(svc: Any, prefix: str, tag: str) -> list[Callable[..., Any]]:
     @get(prefix, name=f"list_{tag}")
     async def list_items(request: Request) -> dict[str, Any]:
@@ -178,6 +229,11 @@ API_HANDLERS: list[Any] = [
     api_policy,
     api_health,
     api_linkage_evaluate,
+    api_f15_writeback,
+    api_surveys_writeback,
+    api_f15_ledger,
+    api_f15_reconcile,
+    api_release_active_formal,
     *_bind_crud(lane_svc, "/api/lanes", "lanes"),
     *_bind_crud(intake_svc, "/api/intake", "intake"),
     *_bind_crud(logger_svc, "/api/loggers", "loggers"),

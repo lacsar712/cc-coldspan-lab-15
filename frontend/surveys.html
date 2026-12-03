@@ -21,6 +21,20 @@
       </div>
       <div id="data-table" class="table-host"></div>
     </section>
+    <section class="panel panel-f15">
+      <div class="panel-head">
+        <h2>F15 贯验回写席 · 肥冷袋25</h2>
+        <button type="button" id="btn-f15-ledger">回写册/影子对账</button>
+      </div>
+      <div class="cross-row">
+        <label>箱号<input id="f15-box" type="text" value="肥冷袋25" /></label>
+        <label>证号<input id="f15-cert" type="text" value="RC-F15-25" /></label>
+        <label>回写席<input id="f15-seat" type="text" value="贯验席" /></label>
+        <button type="button" id="btn-f15-writeback" data-write-only>触发回写（拦废）</button>
+      </div>
+      <pre id="f15-out" class="summary-box">确认交班贯验已通过后，在此触发证号回写；拦废拒因会写回本页贯验详情列。</pre>
+      <p class="chain-note">证号键封进冷链快照表；串废影子进中转旁路账册双轨；同证号两席并发由证号锁串行，不串废第二张。</p>
+    </section>
     <section class="panel">
       <h2>业务写入</h2>
       <form id="action-form" class="action-form" data-write-only>

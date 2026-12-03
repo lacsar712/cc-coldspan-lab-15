@@ -2,13 +2,57 @@
 """冷链跨段 · 路段铅封服务。"""
 from __future__ import annotations
 
-from typing import Any
+import threading
+from contextlib import contextmanager
+from typing import Any, Iterator
 
 from db import audit, connect, now_iso
 
 
 def _row(r: Any) -> dict[str, Any]:
     return dict(r)
+
+
+# ---------------------------------------------------------------------------
+# f15 · 证号锁（seal_svc 归属）：以放行证号 cert_no 为键的进程内互斥锁表。
+# 贯验席/放行席同时回写同一证号时，临界区按证号串行；不同证号互不阻塞。
+# 跨进程/跨线程的写互斥另由回写事务的 BEGIN IMMEDIATE + busy_timeout 兜底。
+# ---------------------------------------------------------------------------
+_cert_locks_guard = threading.Lock()
+_cert_locks: dict[str, threading.Lock] = {}
+
+
+def cert_no_lock(cert_no: str) -> threading.Lock:
+    key = str(cert_no or "").strip()
+    if not key:
+        raise ValueError("证号锁需要 cert_no")
+    with _cert_locks_guard:
+        lock = _cert_locks.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _cert_locks[key] = lock
+        return lock
+
+
+@contextmanager
+def cert_no_locked(cert_no: str, holder: str = "", timeout: float = 10.0) -> Iterator[dict[str, str]]:
+    key = str(cert_no or "").strip()
+    if not key:
+        raise ValueError("证号锁需要 cert_no")
+    lock = cert_no_lock(key)
+    acquired = lock.acquire(timeout=timeout)
+    if not acquired:
+        raise TimeoutError(f"证号 {key} 的回写锁等待超时（holder={holder}）")
+    try:
+        yield {"cert_no": key, "holder": holder or ""}
+    finally:
+        lock.release()
+
+
+def cert_lock_registry() -> dict[str, bool]:
+    """证号锁台账（可观测）：返回各证号锁当前是否被持有。"""
+    with _cert_locks_guard:
+        return {key: lock.locked() for key, lock in _cert_locks.items()}
 
 
 def list_items(limit: int = 200) -> list[dict[str, Any]]:
